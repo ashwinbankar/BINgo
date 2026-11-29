@@ -7,3 +7,9 @@ __pycache__/
 .vscode/
 .pio/
 *.pt
+
+# Backup, calibration scratch, and test logs
+*.bak
+*.before_adjust.npz
+src/bingo_vision/calib_v2/
+src/bingo_vision/track_log.csv

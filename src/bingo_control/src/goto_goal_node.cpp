@@ -2,11 +2,15 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <string>
 
 #include "geometry_msgs/msg/point.hpp"
 #include "geometry_msgs/msg/twist.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "tf2/exceptions.hpp"
+#include "tf2_ros/buffer.hpp"
+#include "tf2_ros/transform_listener.hpp"
 
 class GotoGoalNode : public rclcpp::Node {
 public:
@@ -20,6 +24,12 @@ public:
     goal_alpha_       = this->declare_parameter<double>("goal_alpha", 0.6);    // live re-target blend
     auto_return_home_ = this->declare_parameter<bool>("auto_return_home", false);
     return_delay_s_   = this->declare_parameter<double>("return_delay_s", 2.5);
+    use_tf_pose_      = this->declare_parameter<bool>("use_tf_pose", true);
+    global_frame_     = this->declare_parameter<std::string>("global_frame", "map");
+    base_frame_       = this->declare_parameter<std::string>("base_frame", "base_link");
+
+    tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
+    tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
     cmd_pub_ = this->create_publisher<geometry_msgs::msg::Twist>("/cmd_vel", 10);
 
@@ -38,8 +48,9 @@ public:
 
     RCLCPP_INFO(
       this->get_logger(),
-      "goto_goal_node ready (50 Hz) | max_v=%.2f m/s, kp=%.2f, auto_return=%s",
-      max_lin_vel_, kp_lin_, auto_return_home_ ? "true" : "false");
+      "goto_goal_node ready (50 Hz) | max_v=%.2f m/s, kp=%.2f, auto_return=%s, pose_frame=%s",
+      max_lin_vel_, kp_lin_, auto_return_home_ ? "true" : "false",
+      use_tf_pose_ ? global_frame_.c_str() : "wheel_odom");
   }
 
 private:
@@ -48,13 +59,46 @@ private:
   }
 
   void odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg) {
-    x_ = msg->pose.pose.position.x;
-    y_ = msg->pose.pose.position.y;
+    odom_x_ = msg->pose.pose.position.x;
+    odom_y_ = msg->pose.pose.position.y;
     const auto & q = msg->pose.pose.orientation;
-    yaw_ = std::atan2(
+    odom_yaw_ = std::atan2(
       2.0 * (q.w * q.z + q.x * q.y),
       1.0 - 2.0 * (q.y * q.y + q.z * q.z));
     odom_received_ = true;
+  }
+
+  bool update_pose() {
+    if (use_tf_pose_) {
+      try {
+        const auto tf = tf_buffer_->lookupTransform(
+          global_frame_, base_frame_, tf2::TimePointZero);
+        x_ = tf.transform.translation.x;
+        y_ = tf.transform.translation.y;
+        const auto & q = tf.transform.rotation;
+        yaw_ = std::atan2(
+          2.0 * (q.w * q.z + q.x * q.y),
+          1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+        if (!using_tf_logged_) {
+          RCLCPP_INFO(
+            this->get_logger(),
+            "Locked onto TF pose (%s -> %s)",
+            global_frame_.c_str(), base_frame_.c_str());
+          using_tf_logged_ = true;
+        }
+        return true;
+      } catch (const tf2::TransformException &) {
+        // Fall back to /wheel_odom until map -> base_link is available
+      }
+    }
+
+    if (odom_received_) {
+      x_ = odom_x_;
+      y_ = odom_y_;
+      yaw_ = odom_yaw_;
+      return true;
+    }
+    return false;
   }
 
   void goal_callback(const geometry_msgs::msg::Point::SharedPtr msg) {
@@ -89,7 +133,7 @@ private:
   }
 
   void control_loop() {
-    if (!odom_received_) {
+    if (!update_pose()) {
       return;
     }
 
@@ -165,11 +209,18 @@ private:
   double goal_alpha_;
   bool auto_return_home_;
   double return_delay_s_;
+  bool use_tf_pose_;
+  std::string global_frame_;
+  std::string base_frame_;
 
   double x_{0.0};
   double y_{0.0};
   double yaw_{0.0};
+  double odom_x_{0.0};
+  double odom_y_{0.0};
+  double odom_yaw_{0.0};
   bool odom_received_{false};
+  bool using_tf_logged_{false};
 
   double goal_x_{0.0};
   double goal_y_{0.0};
@@ -179,6 +230,9 @@ private:
   bool waiting_to_return_{false};
   bool returning_home_{false};
   rclcpp::Time reached_time_{0, 0, RCL_ROS_TIME};
+
+  std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
+  std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
 
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_pub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;

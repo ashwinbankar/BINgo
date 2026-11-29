@@ -112,7 +112,7 @@ def list_cameras(max_index=4):
     if input("Continue? [y/N] ").strip().lower() != "y":
         return
     for i in range(max_index):
-        cap = cv2.VideoCapture(i, cv2.CAP_AVFOUNDATION)
+        cap = cv2.VideoCapture(i, (cv2.CAP_AVFOUNDATION if __import__("sys").platform == "darwin" else cv2.CAP_V4L2))
         if cap.isOpened():
             time.sleep(0.5)
             ok, f = cap.read()
@@ -130,7 +130,7 @@ def main():
         list_cameras()
         return
 
-    cap = cv2.VideoCapture(args.cam, cv2.CAP_AVFOUNDATION)
+    cap = cv2.VideoCapture(args.cam, (cv2.CAP_AVFOUNDATION if __import__("sys").platform == "darwin" else cv2.CAP_V4L2))
     if not cap.isOpened():
         raise SystemExit(f"Could not open camera {args.cam}. Try --list.")
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)

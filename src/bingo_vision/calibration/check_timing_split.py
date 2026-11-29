@@ -32,7 +32,7 @@ How to read the result
 
 Usage
     python3 check_timing_split.py flash --cam 1 [--seconds 60]
-    python3 check_timing_split.py speed --cam 1 --model yolov8_model/weights/best.pt [--device mps]
+    python3 check_timing_split.py speed --cam 1 --model /home/ashwin/BINgo/src/bingo_vision/weights/best.pt [--device mps]
 Outputs: timing_offset.json (flash), printed table (both)
 """
 
@@ -555,7 +555,7 @@ def main():
     s = sub.add_parser("speed", help="threaded capture + YOLO throughput")
     s.add_argument("--cam", type=int, default=1)
     s.add_argument("--calib", default=bc.DEFAULT_CALIBRATION)
-    s.add_argument("--model", default="yolov8_model/weights/best.pt")
+    s.add_argument("--model", default="/home/ashwin/BINgo/src/bingo_vision/weights/best.pt")
     s.add_argument("--imgsz", type=int, default=640)
     s.add_argument("--conf", type=float, default=0.3)
     s.add_argument("--device", default=None, help="e.g. mps (Apple GPU), cpu, 0")

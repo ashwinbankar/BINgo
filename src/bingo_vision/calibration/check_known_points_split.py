@@ -38,7 +38,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bingo_split_common as bc
 
-DEFAULT_MODEL = "yolov8_model/weights/best.pt"
+DEFAULT_MODEL = "/home/ashwin/BINgo/src/bingo_vision/weights/best.pt"
 FRAMES = 45
 MAX_REPROJ_PX = 4.0          # a triangulated point whose two views disagree by more is a mis-match
 MIN_GOOD_FRAMES = 15

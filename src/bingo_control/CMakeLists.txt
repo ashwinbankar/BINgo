@@ -29,6 +29,7 @@ target_link_libraries(wheel_odom_node
 add_executable(goto_goal_node src/goto_goal_node.cpp)
 target_link_libraries(goto_goal_node
   rclcpp::rclcpp
+  tf2_ros::tf2_ros
   ${geometry_msgs_TARGETS}
   ${nav_msgs_TARGETS}
 )

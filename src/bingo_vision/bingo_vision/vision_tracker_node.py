@@ -12,6 +12,7 @@ import numpy as np
 import rclpy
 from geometry_msgs.msg import Point, PointStamped
 from rclpy.node import Node
+from visualization_msgs.msg import Marker, MarkerArray
 
 import bingo_split_common as bc
 import bingo_tracking as bt
@@ -89,9 +90,11 @@ class VisionTrackerNode(Node):
 
         self.target_pub = self.create_publisher(Point, "/target_point", 10)
         self.vis_pub = self.create_publisher(PointStamped, "/target_point_vis", 10)
+        self.marker_pub = self.create_publisher(MarkerArray, "/bingo_vis_markers", 10)
 
         self.last_pub_xy = None
         self.last_pub_t = 0.0
+        self.trail_pts = []
 
         self.get_logger().info(
             f"vision_tracker_node ready | home=({self.x_home:.2f}, {self.y_home:.2f}, "
@@ -99,6 +102,104 @@ class VisionTrackerNode(Node):
             f"bounds=[{self.x_min:.2f},{self.x_max:.2f}]x[{self.y_min:.2f},{self.y_max:.2f}] m | "
             f"catch_h={args.catch_h:.2f} m | dry_run_ball={args.dry_run_ball}"
         )
+
+    def clear_trail(self):
+        self.trail_pts.clear()
+
+    def _to_robot_pt(self, x_cam, y_cam, z_cam):
+        x_r, y_r = cam_to_robot(
+            x_cam, y_cam, self.x_home, self.y_home, self.heading_deg, self.args.robot_mirror_y
+        )
+        p = Point()
+        p.x = float(x_r)
+        p.y = float(y_r)
+        p.z = float(max(0.0, z_cam))
+        return p
+
+    def publish_markers(self, row):
+        now_msg = self.get_clock().now().to_msg()
+        arr = MarkerArray()
+
+        # 0. Magenta catch target marker (persists at last_pub_xy)
+        if self.last_pub_xy is not None:
+            m = Marker()
+            m.header.frame_id = "map"
+            m.header.stamp = now_msg
+            m.ns = "bingo_target"
+            m.id = 0
+            m.type = Marker.SPHERE
+            m.action = Marker.ADD
+            m.pose.position.x = float(self.last_pub_xy[0])
+            m.pose.position.y = float(self.last_pub_xy[1])
+            m.pose.position.z = float(self.args.catch_h)
+            m.pose.orientation.w = 1.0
+            m.scale.x = m.scale.y = m.scale.z = 0.10
+            m.color.r, m.color.g, m.color.b, m.color.a = 1.0, 0.0, 1.0, 0.95
+            arr.markers.append(m)
+
+        # 1. Live ball position + 2. Observed 3D trail
+        if not np.isnan(row["kf_X"]) and not np.isnan(row["kf_Y"]) and not np.isnan(row["kf_H"]):
+            ball_pt = self._to_robot_pt(row["kf_X"], row["kf_Y"], row["kf_H"])
+            self.trail_pts.append(ball_pt)
+            if len(self.trail_pts) > 90:
+                self.trail_pts = self.trail_pts[-90:]
+
+            mb = Marker()
+            mb.header.frame_id = "map"
+            mb.header.stamp = now_msg
+            mb.ns = "bingo_ball"
+            mb.id = 1
+            mb.type = Marker.SPHERE
+            mb.action = Marker.ADD
+            mb.pose.position = ball_pt
+            mb.pose.orientation.w = 1.0
+            mb.scale.x = mb.scale.y = mb.scale.z = max(0.06, 2.0 * self.args.ball_radius)
+            mb.color.r, mb.color.g, mb.color.b, mb.color.a = 0.2, 1.0, 0.2, 0.95
+            arr.markers.append(mb)
+
+        if len(self.trail_pts) >= 2:
+            mt = Marker()
+            mt.header.frame_id = "map"
+            mt.header.stamp = now_msg
+            mt.ns = "bingo_trail"
+            mt.id = 2
+            mt.type = Marker.LINE_STRIP
+            mt.action = Marker.ADD
+            mt.pose.orientation.w = 1.0
+            mt.scale.x = 0.02
+            mt.color.r, mt.color.g, mt.color.b, mt.color.a = 0.0, 0.9, 1.0, 0.85
+            mt.points = list(self.trail_pts)
+            arr.markers.append(mt)
+
+        # 3. Predicted 3D parabolic arc (magenta)
+        t_horizon = row["kf_catch_in"] if not np.isnan(row["kf_catch_in"]) else row["kf_land_in"]
+        if (
+            int(row["throw_id"]) > 0
+            and not np.isnan(t_horizon)
+            and t_horizon > 0.02
+            and not np.isnan(row["kf_vX"])
+        ):
+            mp = Marker()
+            mp.header.frame_id = "map"
+            mp.header.stamp = now_msg
+            mp.ns = "bingo_pred_arc"
+            mp.id = 3
+            mp.type = Marker.LINE_STRIP
+            mp.action = Marker.ADD
+            mp.pose.orientation.w = 1.0
+            mp.scale.x = 0.025
+            mp.color.r, mp.color.g, mp.color.b, mp.color.a = 1.0, 0.0, 1.0, 0.95
+            steps = 25
+            for i in range(steps + 1):
+                dt = (float(t_horizon) * i) / steps
+                xc = row["kf_X"] + row["kf_vX"] * dt
+                yc = row["kf_Y"] + row["kf_vY"] * dt
+                zc = row["kf_H"] + row["kf_vH"] * dt - 0.5 * 9.81 * dt * dt
+                mp.points.append(self._to_robot_pt(xc, yc, zc))
+            arr.markers.append(mp)
+
+        if arr.markers:
+            self.marker_pub.publish(arr)
 
     def publish_goal(self, x_cam, y_cam, label="catch"):
         x_r, y_r = cam_to_robot(
@@ -121,7 +222,7 @@ class VisionTrackerNode(Node):
 
         vis = PointStamped()
         vis.header.stamp = self.get_clock().now().to_msg()
-        vis.header.frame_id = "odom"
+        vis.header.frame_id = "map"
         vis.point = pt
         self.vis_pub.publish(vis)
 
@@ -243,6 +344,7 @@ def main():
             if tid and tid != cur_throw:
                 cur_throw = tid
                 node.last_pub_xy = None
+                node.clear_trail()
                 topdown.clear()
                 node.get_logger().info(f"Throw {tid} confirmed")
 
@@ -254,6 +356,8 @@ def main():
             elif args.dry_run_ball and row["accepted"] and not np.isnan(row["kf_X"]):
                 node.publish_goal(row["kf_X"], row["kf_Y"], label="dry-run")
 
+            node.publish_markers(row)
+
             if not args.no_display and frames % max(args.display_every, 1) == 0:
                 cv2.imshow("BINgo tracker", draw_views(left, right, det, row, proj, args.ball_radius))
                 cv2.imshow("BINgo top view", topdown.draw(row))
@@ -263,6 +367,7 @@ def main():
                 if k == ord("r"):
                     tracker._reset()
                     topdown.clear()
+                    node.clear_trail()
                     node.last_pub_xy = None
                     node.get_logger().info("Tracker reset")
             elif not args.no_display:

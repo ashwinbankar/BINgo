@@ -250,7 +250,7 @@ def main():
     args = ap.parse_args()
 
     out = Path(args.out)
-    cap = cv2.VideoCapture(args.cam, cv2.CAP_AVFOUNDATION)
+    cap = cv2.VideoCapture(args.cam, (cv2.CAP_AVFOUNDATION if __import__("sys").platform == "darwin" else cv2.CAP_V4L2))
     if not cap.isOpened():
         raise SystemExit(f"Could not open camera {args.cam}. Is OBS Virtual Camera on?")
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)          # NOT width/height: see header
