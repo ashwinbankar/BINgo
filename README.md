@@ -10,6 +10,7 @@
 <p align="center">
   <img src="docs/media/hero_catch.gif" alt="BinGo live closed-loop catch with RViz2" width="85%" />
 </p>
+
 ---
 
 ## Key Performance Metrics
@@ -91,7 +92,7 @@ BinGo uses a **three-tier split-compute architecture** on `ROS_DOMAIN_ID=0` to d
 
 ```text
 BINgo/
-├── docs/                           # Datasheets, schematics, handbook, and final report
+├── docs/                           # Datasheets, schematics, etc.
 │   ├── media/                      # README images and demo GIFs
 │   ├── BINgo-ElectricSchematic-v2.pdf
 │   ├── BINgo-Flowchart-v2.pdf
